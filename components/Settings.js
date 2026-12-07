@@ -3,6 +3,7 @@ import { useState, useEffect } from 'preact/hooks';
 import htm from 'htm';
 import { Storage } from '../lib/storage.js';
 import { PrintButtons } from './PrintButtons.js';
+import { googleSheetSync } from '../lib/googleSheetSync.js';
 
 const html = htm.bind(h);
 
@@ -30,6 +31,7 @@ export const Settings = ({ data, setData }) => {
         archives: true
     });
     const [clearExisting, setClearExisting] = useState(false);
+    const [fetchingSettings, setFetchingSettings] = useState(false);
     
     const [localSettings, setLocalSettings] = useState(data.settings);
     useEffect(() => {
@@ -56,17 +58,118 @@ export const Settings = ({ data, setData }) => {
         const newStructures = (settings.feeStructures || []).map(f => 
             f.grade === grade ? { ...f, [field]: Number(val) } : f
         );
+        const newSettings = { ...settings, feeStructures: newStructures };
         setData({
             ...data,
-            settings: { ...settings, feeStructures: newStructures }
+            settings: newSettings
         });
+
+        // Auto-sync to Google if configured
+        if (data.settings?.googleScriptUrl) {
+            googleSheetSync.setSettings(newSettings);
+            googleSheetSync.pushSettings(newSettings, 'admin').catch(err => {
+                console.error('[Settings] Auto-sync failed:', err);
+            });
+        }
     };
 
-    const handleUpdateProfile = () => {
+    const handleUpdateProfile = async () => {
         // Apply local settings to global data when saving
         setUpdating(true);
-        setData({ ...data, settings: { ...settings } });
+        const newSettings = { ...settings };
+        setData({ ...data, settings: newSettings });
+
+        // Auto-push to Google if URL is configured
+        if (newSettings.googleScriptUrl) {
+            try {
+                googleSheetSync.setSettings(newSettings);
+                await googleSheetSync.pushSettings(newSettings, 'admin');
+                console.log('[Settings] Auto-pushed to Google after saving profile');
+            } catch (err) {
+                console.error('[Settings] Auto-push failed:', err);
+            }
+        }
+
         setTimeout(() => setUpdating(false), 1000);
+    };
+
+    const handlePushSettingsToGoogle = async () => {
+        if (!data.settings?.googleScriptUrl) {
+            alert('Google Sheet not configured. Please add the URL in Settings > Google Sheet Sync.');
+            return;
+        }
+
+        console.log('[Settings Push] data.settings keys:', Object.keys(data.settings));
+        console.log('[Settings Push] feeStructures count:', data.settings.feeStructures?.length || 0);
+        console.log('[Settings Push] feeStructures grades:', data.settings.feeStructures?.map(f => f.grade) || []);
+
+        const confirmed = confirm('Push settings to Google Sheet?\n\nThis will update fee structures and other settings for all admins.\nContinue?');
+        if (!confirmed) return;
+
+        setUpdating(true);
+        try {
+            googleSheetSync.setSettings(data.settings);
+            const result = await googleSheetSync.pushSettings(data.settings, 'admin');
+
+            console.log('[Settings Push] Result:', result);
+
+            if (result.success) {
+                alert('✅ Settings pushed to Google Sheet successfully!\n\nAll admins will see the updated fee structures on next sync.');
+            } else {
+                alert('❌ Failed to push settings: ' + (result.error || 'Unknown error'));
+            }
+        } catch (error) {
+            console.error('[Settings Push] Error:', error);
+            alert('❌ Error pushing settings: ' + error.message);
+        } finally {
+            setUpdating(false);
+        }
+    };
+
+    const handleFetchSettingsFromGoogle = async () => {
+        if (!settings.googleScriptUrl) {
+            alert('Please enter the Google Sheet URL first');
+            return;
+        }
+
+        setFetchingSettings(true);
+        try {
+            googleSheetSync.setSettings(settings);
+            const result = await googleSheetSync.fetchSettings();
+
+            console.log('[Settings Fetch] Result:', result);
+
+            if (result.success && result.settings) {
+                // Merge fetched settings with current settings, preserving some local values
+                const mergedSettings = {
+                    ...data.settings,
+                    ...result.settings,
+                    googleScriptUrl: settings.googleScriptUrl, // Keep the URL
+                    theme: data.settings?.theme, // Keep theme preference
+                    primaryColor: data.settings?.primaryColor, // Keep color preference
+                    secondaryColor: data.settings?.secondaryColor
+                };
+
+                setData({
+                    ...data,
+                    settings: mergedSettings
+                });
+
+                // Save to localStorage immediately
+                Storage.save({ ...data, settings: mergedSettings });
+
+                alert('✅ Settings fetched from Google Sheet successfully!\n\n' +
+                    'School Name: ' + (result.settings.schoolName || 'Updated') + '\n' +
+                    'Fee Structures: ' + (result.settings.feeStructures?.length || 0) + ' grades loaded');
+            } else {
+                alert('❌ Failed to fetch settings: ' + (result.error || 'No settings found'));
+            }
+        } catch (error) {
+            console.error('[Settings Fetch] Error:', error);
+            alert('❌ Error fetching settings: ' + error.message);
+        } finally {
+            setFetchingSettings(false);
+        }
     };
 
     const handleImageUpload = async (e, field) => {
@@ -109,12 +212,14 @@ export const Settings = ({ data, setData }) => {
     ];
 
     const getGradeGroup = (grade) => {
+        const baby = ['BABY CLASS'];
         const pp1pp2 = ['PP1', 'PP2'];
         const grade1to3 = ['GRADE 1', 'GRADE 2', 'GRADE 3'];
         const grade4to6 = ['GRADE 4', 'GRADE 5', 'GRADE 6'];
         const grade7to9 = ['GRADE 7', 'GRADE 8', 'GRADE 9'];
         const grade10to12 = ['GRADE 10', 'GRADE 11', 'GRADE 12'];
         
+        if (baby.includes(grade)) return 'baby';
         if (pp1pp2.includes(grade)) return 'pp1-pp2';
         if (grade1to3.includes(grade)) return 'grade1-3';
         if (grade4to6.includes(grade)) return 'grade4-6';
@@ -470,9 +575,10 @@ export const Settings = ({ data, setData }) => {
                         </div>
                     </div>
                     
-                    <!-- Grade Group Cards -->
+                    
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                         ${[
+                            { id: 'baby', label: 'Baby Class', grades: ['BABY CLASS'], color: 'bg-yellow-50 border-yellow-200' },
                             { id: 'pp1-pp2', label: 'PP1 - PP2', grades: ['PP1', 'PP2'], color: 'bg-pink-50 border-pink-200' },
                             { id: 'grade1-3', label: 'Grade 1 - 3', grades: ['GRADE 1', 'GRADE 2', 'GRADE 3'], color: 'bg-blue-50 border-blue-200' },
                             { id: 'grade4-6', label: 'Grade 4 - 6', grades: ['GRADE 4', 'GRADE 5', 'GRADE 6'], color: 'bg-green-50 border-green-200' },
@@ -515,11 +621,21 @@ export const Settings = ({ data, setData }) => {
                                                             >
                                                                 Edit
                                                             </button>
-                                                            <button 
+                                                            <button
                                                                 onClick=${() => {
                                                                     if (confirm('Delete this fee structure?')) {
-                                                                        const newData = { ...data, settings: { ...settings, feeStructures: settings.feeStructures.filter(f => f.grade !== fee.grade) }};
+                                                                        const newFeeStructures = settings.feeStructures.filter(f => f.grade !== fee.grade);
+                                                                        const newSettings = { ...settings, feeStructures: newFeeStructures };
+                                                                        const newData = { ...data, settings: newSettings };
                                                                         setData(newData);
+
+                                                                        // Auto-sync to Google if configured
+                                                                        if (data.settings?.googleScriptUrl) {
+                                                                            googleSheetSync.setSettings(newSettings);
+                                                                            googleSheetSync.pushSettings(newSettings, 'admin').catch(err => {
+                                                                                console.error('[Settings] Auto-sync failed:', err);
+                                                                            });
+                                                                        }
                                                                     }
                                                                 }}
                                                                 class="text-red-500 text-[10px] font-bold px-2 py-1 hover:bg-red-50 rounded"
@@ -557,7 +673,7 @@ export const Settings = ({ data, setData }) => {
                                                 </div>
                                             `)}
                                             
-                                            <!-- Fee Items Toggle Section -->
+                                            
                                             <div class="border-t border-slate-100 pt-3 mt-3">
                                                 <p class="text-xs font-bold text-slate-500 mb-2">Fee Items - Compulsory/Optional</p>
                                                 <div class="space-y-1.5">
@@ -619,7 +735,7 @@ export const Settings = ({ data, setData }) => {
                                                 </div>
                                             </div>
                                             
-                                            <!-- Add/Edit Grade Button -->
+                                            
                                             <button 
                                                 onClick=${() => {
                                                     const gradeName = prompt('Enter grade name (e.g., GRADE 1):');
@@ -635,14 +751,23 @@ export const Settings = ({ data, setData }) => {
                                                         activityFees: 0, tieAndBadge: 0,
                                                         academicSupport: 0, pta: 0
                                                     };
+                                                    const newSettings = {
+                                                        ...settings,
+                                                        feeStructures: [...settings.feeStructures, newStructure],
+                                                        grades: settings.grades.includes(gradeName.toUpperCase()) ? settings.grades : [...settings.grades, gradeName.toUpperCase()]
+                                                    };
                                                     setData({
                                                         ...data,
-                                                        settings: {
-                                                            ...settings,
-                                                            feeStructures: [...settings.feeStructures, newStructure],
-                                                            grades: settings.grades.includes(gradeName.toUpperCase()) ? settings.grades : [...settings.grades, gradeName.toUpperCase()]
-                                                        }
+                                                        settings: newSettings
                                                     });
+
+                                                    // Auto-sync to Google if configured
+                                                    if (data.settings?.googleScriptUrl) {
+                                                        googleSheetSync.setSettings(newSettings);
+                                                        googleSheetSync.pushSettings(newSettings, 'admin').catch(err => {
+                                                            console.error('[Settings] Auto-sync failed:', err);
+                                                        });
+                                                    }
                                                 }}
                                                 class="w-full py-2 mt-3 bg-blue-600 text-white rounded-lg text-xs font-bold hover:bg-blue-700"
                                             >
@@ -662,12 +787,13 @@ export const Settings = ({ data, setData }) => {
                     `}
                 </div>
 
-                <!-- Edit Fee Modal -->
+                
                 ${editingFeeGrade && (() => {
                     const feeStructure = settings.feeStructures.find(f => f.grade === editingFeeGrade);
                     if (!feeStructure) return null;
                     
                     const gradeGroup = [
+                        { id: 'baby', grades: ['BABY CLASS'] },
                         { id: 'pp1-pp2', grades: ['PP1', 'PP2'] },
                         { id: 'grade1-3', grades: ['GRADE 1', 'GRADE 2', 'GRADE 3'] },
                         { id: 'grade4-6', grades: ['GRADE 4', 'GRADE 5', 'GRADE 6'] },
@@ -716,15 +842,24 @@ export const Settings = ({ data, setData }) => {
                                                         ${isHidden ? 'Show' : 'Hide'}
                                                     </button>
                                                 </div>
-                                                <input 
-                                                    type="number" 
+                                                <input
+                                                    type="number"
                                                     class="w-full p-2 bg-slate-50 rounded-lg text-sm font-bold border border-slate-200 focus:border-blue-500 outline-none"
                                                     value=${feeStructure[col.key] || 0}
                                                     onInput=${(e) => {
-                                                        const newStructures = settings.feeStructures.map(f => 
+                                                        const newStructures = settings.feeStructures.map(f =>
                                                             f.grade === editingFeeGrade ? { ...f, [col.key]: Number(e.target.value) } : f
                                                         );
-                                                        setData({ ...data, settings: { ...settings, feeStructures: newStructures } });
+                                                        const newSettings = { ...settings, feeStructures: newStructures };
+                                                        setData({ ...data, settings: newSettings });
+
+                                                        // Auto-sync to Google if configured
+                                                        if (data.settings?.googleScriptUrl) {
+                                                            googleSheetSync.setSettings(newSettings);
+                                                            googleSheetSync.pushSettings(newSettings, 'admin').catch(err => {
+                                                                console.error('[Settings] Auto-sync failed:', err);
+                                                            });
+                                                        }
                                                     }}
                                                 />
                                             </div>
@@ -739,7 +874,7 @@ export const Settings = ({ data, setData }) => {
                     `;
                 })()}
 
-                <!-- Add New Fee Modal -->
+                
                 ${showAddNewFeeModal && html`
                     <div class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
                         <div class="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl animate-in zoom-in-95 duration-200">
@@ -847,7 +982,7 @@ export const Settings = ({ data, setData }) => {
                     </div>
                 `}
 
-                <!-- Selective Import Modal -->
+                
                 ${showImportModal && html`
                     <div class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
                         <div class="bg-white w-full max-w-md rounded-3xl p-8 shadow-2xl animate-in zoom-in-95 duration-200 overflow-y-auto max-h-[90vh]">
@@ -1071,7 +1206,7 @@ export const Settings = ({ data, setData }) => {
                     </div>
                 </div>
 
-                <!-- Bank & Mobile Money Details -->
+                
                 <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                     <div class="bg-gradient-to-r from-green-600 to-emerald-600 px-6 py-4">
                         <h3 class="text-white font-black text-lg">💳 Bank & Mobile Money Details</h3>
@@ -1147,7 +1282,7 @@ export const Settings = ({ data, setData }) => {
                     </div>
                 </div>
 
-                <!-- M-Pesa API Configuration -->
+                
                 <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                     <div class="bg-gradient-to-r from-green-600 to-green-800 px-6 py-4">
                         <h3 class="text-white font-black text-lg">🔐 M-Pesa API Configuration</h3>
@@ -1213,7 +1348,7 @@ export const Settings = ({ data, setData }) => {
                     </div>
                 </div>
 
-                <!-- Airtel Money API Configuration -->
+                
                 <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                     <div class="bg-gradient-to-r from-red-600 to-red-800 px-6 py-4">
                         <h3 class="text-white font-black text-lg">🔐 Airtel Money API Configuration</h3>
@@ -1270,7 +1405,7 @@ export const Settings = ({ data, setData }) => {
                     </div>
                 </div>
 
-                <!-- Google Sheet Sync Configuration -->
+                
                 <div class="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
                     <div class="bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-4">
                         <h3 class="text-white font-black text-lg">📊 Teacher Data Sync</h3>
@@ -1311,8 +1446,19 @@ export const Settings = ({ data, setData }) => {
                         >
                             🔗 Test Google Connection
                         </button>
+                        <button 
+                            onClick=${handleFetchSettingsFromGoogle}
+                            disabled=${fetchingSettings || !settings.googleScriptUrl}
+                            class=${`w-full py-3 rounded-xl font-bold transition-all shadow-lg ${fetchingSettings ? 'bg-green-500 text-white' : settings.googleScriptUrl ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-gray-400 text-white cursor-not-allowed'}`}
+                        >
+                            ${fetchingSettings ? '⏳ Fetching Settings...' : '📥 Fetch Settings from Google'}
+                        </button>
                         <div class="bg-green-50 p-4 rounded-xl border border-green-200">
-                            <p class="text-xs font-bold text-green-800 mb-2">👨‍🏫 How Teachers Use This:</p>
+                            <p class="text-xs font-bold text-green-800 mb-2">� Fetch Settings:</p>
+                            <p class="text-[10px] text-green-700">After connecting your Google Sheet URL, click <b>Fetch Settings from Google</b> to immediately download your school name, fee structures, and settings to this system.</p>
+                        </div>
+                        <div class="bg-green-50 p-4 rounded-xl border border-green-200">
+                            <p class="text-xs font-bold text-green-800 mb-2">�👨‍🏫 How Teachers Use This:</p>
                             <p class="text-[10px] text-green-700">1. Teachers open the Google Sheet on their phone</p>
                             <p class="text-[10px] text-green-700">2. They add/edit scores in the Assessments tab</p>
                             <p class="text-[10px] text-green-700">3. Admin clicks "Sync" button here to get all data</p>
@@ -1330,6 +1476,18 @@ export const Settings = ({ data, setData }) => {
                         >
                             ${updating ? '✓ Saved' : 'Save Google Sync Settings'}
                         </button>
+                        <button 
+                            onClick=${handlePushSettingsToGoogle}
+                            disabled=${updating}
+                            class="w-full py-3 bg-orange-500 text-white rounded-xl font-bold transition-all shadow-lg hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            ${updating ? '⏳ Pushing...' : '📤 Push Settings to Google'}
+                        </button>
+                        <div class="bg-orange-50 p-4 rounded-xl border border-orange-200">
+                            <p class="text-xs font-bold text-orange-800 mb-2">💡 Settings Sync:</p>
+                            <p class="text-[10px] text-orange-700">Push fee structures and other settings to Google Sheet to share with all admins.</p>
+                            <p class="text-[10px] text-orange-700">All admins will see updated settings on their next sync.</p>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -214,11 +214,25 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                 googleSheetSync.setSettings(settings);
                 const result = await googleSheetSync.fetchAll();
                 
-                
-                // Fetch recent activities from Log
-                const logResult = await googleSheetSync.getRecentActivities(10);
-                if (logResult) {
-                    setRecentActivities(logResult);
+                // Get recent payments instead of activities
+                if (result.success && result.payments) {
+                    const recentPayments = result.payments
+                        .filter(p => !p.voided && p.date)
+                        .sort((a, b) => new Date(b.date) - new Date(a.date))
+                        .slice(0, 10)
+                        .map(payment => ({
+                            id: payment.id,
+                            userName: payment.studentName || 'Unknown',
+                            action: 'ADD',
+                            module: 'Payments',
+                            recordId: payment.id,
+                            recordName: `Payment - ${payment.receiptNo || 'N/A'}`,
+                            details: `Amount: ${settings.currency} ${payment.amount}`,
+                            timestamp: payment.date,
+                            amount: payment.amount,
+                            receiptNo: payment.receiptNo
+                        }));
+                    setRecentActivities(recentPayments);
                 }
             } catch (error) {
                 console.warn('Dashboard refresh error:', error);
@@ -285,7 +299,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
 
     return html`
         <div class="space-y-8 animate-in fade-in duration-500">
-            <!-- Sync Status Banner -->
+            
             ${googleSyncStatus && html`
                 <div class="bg-gradient-to-r from-blue-600 to-blue-700 text-white px-4 py-2 rounded-xl shadow-lg shadow-blue-200 flex items-center justify-between">
                     <div class="flex items-center gap-2">
@@ -314,7 +328,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                         </button>
                     </div>
                     
-                    <!-- Active Users Display -->
+                    
                     <div class="flex items-center justify-between mt-4 pt-4 border-t border-white/20">
                         <p class="text-xs font-bold uppercase text-green-100">👥 Online Users (${activeUsers.length})</p>
                         <button 
@@ -330,6 +344,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                         <div class="mt-2 pt-0 border-t border-white/20">
                             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                                 ${activeUsers.map(user => {
+                                    if (!user || !user.device) return '';
                                     const lastTime = user.lastActivity ? new Date(user.lastActivity) : new Date();
                                     const role = user.device.includes('admin@') ? '👨‍💼 Admin' : (user.device.includes('teacher@') ? '👨‍🏫 Teacher' : '👤 User');
                                     // Handle new format: role@username#session_id
@@ -369,11 +384,11 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
             `}
 
             <div class="no-print">
-                <h1 class="text-3xl font-extrabold tracking-tight">System Overview</h1>
-                <p class="text-slate-500 mt-1">Welcome back to ${settings.schoolName || 'the portal'}.</p>
+                <h1 class="text-4xl font-extrabold tracking-tight">System Overview</h1>
+                <p class="text-slate-500 mt-1 text-lg">Welcome back to ${settings.schoolName || 'the portal'}.</p>
             </div>
 
-            <!-- Horizontally scrollable panels on mobile -->
+            
             <div class="flex overflow-x-auto no-scrollbar md:grid md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4 pb-4 -mx-4 px-4 md:mx-0 md:px-0">
                 <div class="min-w-[160px] md:min-w-0 flex-1"><${StatCard} title="Students" value=${totalStudents} subtitle=${inactiveStudents.length > 0 ? `Enrollment (+${inactiveStudents.length} left)` : "Enrollment"} icon="👥" color="blue" /></div>
                 <div class="min-w-[160px] md:min-w-0 flex-1"><${StatCard} title="Teachers" value=${totalTeachers} subtitle="Academic" icon="👨‍🏫" color="orange" /></div>
@@ -383,14 +398,17 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                 <div class="min-w-[160px] md:min-w-0 flex-1"><${StatCard} title="Assess" value=${assessments.length} subtitle="CBC Records" icon="📝" color="purple" /></div>
             </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
                 <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                    <h3 class="font-bold mb-4 flex items-center gap-2">
+                    <h3 class="font-bold mb-4 text-base flex items-center gap-2">
                         <span class="w-2 h-2 bg-blue-500 rounded-full"></span>
-                        Recent Activity
+                        Recent Fees Activity
                     </h3>
                     <div class="space-y-1">
-                        ${(recentActivities || []).map((activity, idx) => html`
+                        ${(recentActivities || []).map((activity, idx) => {
+                            if (!activity) return '';
+                            return html`
                                 <div class=${`flex items-center gap-3 p-3 rounded-xl border-b border-slate-50 last:border-0 ${idx % 2 === 0 ? 'bg-slate-50/50' : ''}`}>
                                     <div class=${`w-10 h-10 rounded-xl flex items-center justify-center text-lg shadow-sm border ${
                                         activity.module === 'Payments' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 
@@ -403,10 +421,10 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                                           activity.module === 'Students' ? '🎓' : '📝'}
                                     </div>
                                     <div class="flex-1 min-w-0">
-                                        <p class="font-bold text-[11px] md:text-xs text-slate-800 truncate">
+                                        <p class="font-bold text-xs md:text-sm text-slate-800 truncate">
                                             ${activity.recordName || (activity.details ? activity.details.split(':').pop().trim() : 'Record')}
                                         </p>
-                                        <p class="text-[9px] text-slate-400 capitalize">
+                                        <p class="text-sm text-slate-500 capitalize">
                                             ${activity.userName} • ${activity.action === 'ADD' ? 'added' : activity.action === 'UPDATE' ? 'updated' : activity.action.toLowerCase()} • ${new Date(activity.timestamp).toLocaleDateString()}
                                         </p>
                                     </div>
@@ -414,30 +432,32 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                                         ${activity.module === 'Payments' && html`
                                             <div class="mb-1">
                                                 <span class="text-green-600 font-black text-xs md:text-sm block leading-none">
-                                                    +${settings.currency} ${(payments.find(p => String(p.id) === String(activity.recordId))?.amount || 0).toLocaleString()}
+                                                    +${settings.currency} ${(activity.amount || 0).toLocaleString()}
                                                 </span>
-                                                <span class="text-[8px] text-slate-300 font-mono uppercase tracking-tighter">
-                                                    ${payments.find(p => String(p.id) === String(activity.recordId))?.receiptNo || 'N/A'}
+                                                <span class="text-sm text-slate-300 font-mono uppercase tracking-tighter">
+                                                    ${activity.receiptNo || 'N/A'}
                                                 </span>
                                             </div>
                                         `}
-                                        <span class="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">
+                                        <span class="text-sm font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">
                                             ${activity.module}
                                         </span>
                                     </div>
                                 </div>
-                            `)}
-                        ${recentActivities.length === 0 && html`<p class="text-center text-slate-300 py-4 text-sm font-medium italic">No recent activity found</p>`}
+                            `;
+                        })}
+                        ${recentActivities.length === 0 && html`<p class="text-center text-slate-300 py-4 text-sm font-medium italic">No recent fees activity found</p>`}
                     </div>
                 </div>
 
+                
                 <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
                     <h3 class="font-bold mb-6 flex items-center gap-2">
                         <span class="w-2 h-2 bg-purple-500 rounded-full"></span>
                         Student Enrollment per Grade
                     </h3>
                     <div class="relative h-60 border-l border-b border-slate-200 ml-8 mb-8">
-                        <!-- Y-Axis Labels -->
+                        
                         <div class="absolute -left-8 h-full w-8 flex flex-col justify-between text-[8px] font-bold text-slate-400 py-1">
                             <span>MAX</span>
                             <span>75%</span>
@@ -445,7 +465,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                             <span>25%</span>
                             <span>0</span>
                         </div>
-                        <!-- Grid Lines -->
+                        
                         <div class="absolute inset-0 flex flex-col justify-between pointer-events-none">
                             <div class="border-t border-slate-100 w-full h-0"></div>
                             <div class="border-t border-slate-100 w-full h-0"></div>
@@ -453,7 +473,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                             <div class="border-t border-slate-100 w-full h-0"></div>
                             <div class="h-0"></div>
                         </div>
-                        <!-- Bars -->
+                        
                         <div class="absolute inset-0 flex items-end justify-between gap-1 px-1">
                             ${(settings.grades || []).map((grade, index) => {
         const count = activeStudents.filter(s => s.grade === grade).length;
@@ -467,7 +487,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                                         <div class=${`w-full ${color} rounded-t-sm opacity-80 hover:opacity-100 transition-all cursor-pointer relative z-10`} style=${{ height: `${heightPct}%` }}>
                                             ${count > 0 && html`<span class="absolute -top-6 left-1/2 -translate-x-1/2 text-[9px] font-black text-slate-700 opacity-0 group-hover:opacity-100 transition-opacity z-20">${count}</span>`}
                                         </div>
-                                        <!-- X-Axis Label -->
+                                        
                                         <span class="absolute -bottom-10 text-[8px] font-bold text-slate-400 uppercase rotate-45 origin-left whitespace-nowrap">${grade}</span>
                                     </div>
                                 `;
@@ -476,14 +496,18 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                     </div>
                     ${totalStudents === 0 && html`<p class="text-center text-slate-300 py-12 text-sm">No enrollment data</p>`}
                 </div>
+            </div>
 
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 lg:col-span-2">
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 md:col-span-2 xl:col-span-3">
                     <h3 class="font-bold mb-6 flex items-center gap-2">
                         <span class="w-2 h-2 bg-green-500 rounded-full"></span>
                         Fee Collection per Grade (${settings.currency})
                     </h3>
                     <div class="relative h-60 border-l border-b border-slate-200 ml-16 mb-8">
-                        <!-- Y-Axis Labels -->
+                        
                         <div class="absolute -left-16 h-full w-14 flex flex-col justify-between text-[8px] font-bold text-slate-400 py-1 text-right pr-2">
                             <span>${(maxGradeFee / 1000).toFixed(0)}K</span>
                             <span>${(maxGradeFee * 0.75 / 1000).toFixed(0)}K</span>
@@ -491,7 +515,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                             <span>${(maxGradeFee * 0.25 / 1000).toFixed(0)}K</span>
                             <span>0</span>
                         </div>
-                        <!-- Grid Lines -->
+                        
                         <div class="absolute inset-0 flex flex-col justify-between pointer-events-none">
                             <div class="border-t border-slate-100 w-full h-0"></div>
                             <div class="border-t border-slate-100 w-full h-0"></div>
@@ -499,7 +523,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                             <div class="border-t border-slate-100 w-full h-0"></div>
                             <div class="h-0"></div>
                         </div>
-                        <!-- Bars -->
+                        
                         <div class="absolute inset-0 flex items-end justify-between gap-1 px-1">
                             ${feesPerGrade.map((item, index) => {
         const heightPct = (item.total / maxGradeFee) * 100;
@@ -513,7 +537,7 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                                                 ${settings.currency} ${item.total.toLocaleString()}
                                             </div>
                                         </div>
-                                        <!-- X-Axis Label -->
+                                        
                                         <span class="absolute -bottom-10 text-[8px] font-bold text-slate-400 uppercase rotate-45 origin-left whitespace-nowrap">${item.grade}</span>
                                     </div>
                                 `;
@@ -523,14 +547,15 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                     ${totalFeesCollected === 0 && html`<p class="text-center text-slate-300 py-12 text-sm">No fee collection data yet</p>`}
                 </div>
                 
-                <!-- Assessment Activity Component -->
-                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 lg:col-span-2">
+                
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 md:col-span-2 xl:col-span-3">
                     <h3 class="font-bold mb-6 flex items-center gap-2">
                         <span class="w-2 h-2 bg-purple-500 rounded-full"></span>
                         Assessment Activity
                     </h3>
                     <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
                         ${assessmentActivity.map(item => {
+                            if (!item) return '';
                             let colorTheme = { bg: 'bg-red-100', text: 'text-red-700', bar: 'bg-red-500' };
                             if (item.percentage === 100) colorTheme = { bg: 'bg-green-100', text: 'text-green-700', bar: 'bg-green-500' };
                             else if (item.percentage >= 75) colorTheme = { bg: 'bg-purple-100', text: 'text-purple-700', bar: 'bg-purple-500' };
@@ -563,9 +588,9 @@ export const Dashboard = ({ data, setData, googleSyncStatus, isAdmin, teacherSes
                     </div>
                 </div>
 
-                <!-- Activity Log -->
+                
                 ${isAdmin && html`
-                    <div class="lg:col-span-2">
+                    <div class="md:col-span-2 xl:col-span-3">
                         <${ActivityLog} 
                             settings=${settings} 
                             isAdmin=${isAdmin}
@@ -606,7 +631,7 @@ const StatCard = ({ title, value, subtitle, icon, color }) => {
             <p class="text-xl md:text-2xl font-black mt-1 leading-tight">${value}</p>
             <p class=${`${theme.sub} text-[10px] font-bold mt-1 opacity-80`}>${subtitle}</p>
             
-            <!-- Decorative circle -->
+            
             <div class="absolute -right-4 -bottom-4 w-16 h-16 bg-white/10 rounded-full blur-2xl group-hover:scale-150 transition-transform"></div>
         </div>
     `;

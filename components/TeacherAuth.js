@@ -53,6 +53,7 @@ export const TeacherAuth = ({ settings, data = {}, setData = () => {}, onLogin, 
     
     // Grade-based subjects mapping
     const gradeSubjects = {
+        'BABY CLASS': ['Mathematics activities', 'Language activities', 'Literacy', 'Kiswahili', 'Environmental Activities', 'Creative Activities', 'Religious Education Activities'],
         'PP1': ['Mathematics activities', 'Language activities', 'Literacy', 'Kiswahili', 'Environmental Activities', 'Creative Activities', 'Religious Education Activities'],
         'PP2': ['Mathematics activities', 'Language activities', 'Literacy', 'Kiswahili', 'Environmental Activities', 'Creative Activities', 'Religious Education Activities'],
         'GRADE 1': ['INDIGENOUS LANGUAGE ACTIVITIES', 'KISWAHILI/KSL ACTIVITIES', 'ENGLISH LANGUAGE ACTIVITIES', 'MATHEMATIC ACTIVITIES', 'RELIGIOUS EDUCATION ACTIVITIES', 'ENVIRONMENTAL ACTIVITIES', 'CREATIVE ART ACTIVITIES'],
@@ -69,7 +70,7 @@ export const TeacherAuth = ({ settings, data = {}, setData = () => {}, onLogin, 
         'GRADE 12': ['English', 'Kiswahili', 'Mathematics', 'CSL', 'Biology', 'Chemistry', 'Physics', 'Agriculture', 'Computer Studies', 'History and Citizenship', 'Geography', 'CRE', 'IRE', 'Accounting', 'Economics', 'Fine Arts', 'Music and Dance', 'Sports Science', 'Business Studies']
     };
     
-    const allGrades = ['PP1', 'PP2', 'GRADE 1', 'GRADE 2', 'GRADE 3', 'GRADE 4', 'GRADE 5', 'GRADE 6', 'GRADE 7', 'GRADE 8', 'GRADE 9', 'GRADE 10', 'GRADE 11', 'GRADE 12'];
+    const allGrades = ['BABY CLASS', 'PP1', 'PP2', 'GRADE 1', 'GRADE 2', 'GRADE 3', 'GRADE 4', 'GRADE 5', 'GRADE 6', 'GRADE 7', 'GRADE 8', 'GRADE 9', 'GRADE 10', 'GRADE 11', 'GRADE 12'];
     
     // Get available subjects based on selected grades
     const getAvailableSubjects = () => {
@@ -332,7 +333,7 @@ export const TeacherAuth = ({ settings, data = {}, setData = () => {}, onLogin, 
     return html`
         <div class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
             <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-y-auto max-h-[90vh]">
-                <!-- Header -->
+                
                 <div class="bg-gradient-to-r from-blue-600 to-indigo-700 p-6 text-white text-center">
                     <div class="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-3">
                         <span class="text-3xl">👩‍🏫</span>
@@ -343,7 +344,7 @@ export const TeacherAuth = ({ settings, data = {}, setData = () => {}, onLogin, 
                     </p>
                 </div>
 
-                <!-- Form -->
+                
                 <div class="p-6">
                     ${error && html`
                         <div class="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4 text-sm">

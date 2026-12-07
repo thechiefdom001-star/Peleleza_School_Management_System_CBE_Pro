@@ -14,8 +14,7 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
         );
     };
 
-    // Define which items require admin vs teacher access
-    const adminOnlyItems = new Set(['settings', 'fees', 'fees-register', 'fee-reminder', 'payroll', 'teachers', 'staff', 'senior-school', 'library', 'archives']);
+  const adminOnlyItems = new Set(['settings', 'fees', 'fees-register', 'fee-reminder', 'payroll', 'teachers', 'staff', 'senior-school', 'library', 'archives', 'school-analysis', 'strategic-reports', 'strategic-presentation']);
     if (!isAdmin && teacherSession?.role !== 'class_teacher' && teacherSession?.role !== 'head_teacher' && teacherSession?.role !== 'admin') {
         adminOnlyItems.add('students');
     }
@@ -35,10 +34,8 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
             return;
         }
 
-        // Check if item requires login
-        if (!isAuthenticated) {
-            // Show locked state briefly
-            setLockedItems(prev => new Set([...prev, id]));
+          if (!isAuthenticated) {
+                  setLockedItems(prev => new Set([...prev, id]));
             setTimeout(() => {
                 setLockedItems(prev => {
                     const next = new Set(prev);
@@ -47,8 +44,7 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
                 });
             }, 500);
             
-            // Open relevant auth modal
-            if (parentAccessItems.has(id)) {
+                  if (parentAccessItems.has(id)) {
                 if (onOpenParentAuth) onOpenParentAuth();
             } else {
                 if (onOpenAuth) onOpenAuth();
@@ -56,8 +52,7 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
             return;
         }
 
-        // Check admin-only items
-        if (adminOnlyItems.has(id) && !isAdmin) {
+          if (adminOnlyItems.has(id) && !isAdmin) {
             alert('This feature requires Administrator access. Please login as Admin.');
             return;
         }
@@ -133,6 +128,9 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
                 { id: 'staff', label: 'Support Staff', icon: '🛠️', adminOnly: true },
                 { id: 'transport', label: 'Transport', icon: '🚌' },
                 { id: 'library', label: 'Library', icon: '📚' },
+                { id: 'school-analysis', label: 'School Analysis', icon: '📊', adminOnly: true },
+                { id: 'strategic-reports', label: 'Strategic Reports', icon: '📜', adminOnly: true },
+                { id: 'strategic-presentation', label: 'Slides Presentation', icon: '📽️', adminOnly: true },
                 { id: 'archives', label: 'Archives', icon: '🗄️' },
             ]
         },
@@ -157,8 +155,8 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
             
             <div class=${`p-4 border-b border-slate-900 flex items-center ${isMini ? 'justify-center' : 'justify-between'}`}>
                 ${(!isMini || isMobileOpen) && html`
-                    <span class="font-black text-xs uppercase tracking-tighter text-slate-500">Navigation</span>
-                    ${!isAuthenticated && html`<span class="text-[10px] bg-red-500/20 text-red-400 px-2 py-0.5 rounded">Locked</span>`}
+                    <span class="font-black text-sm uppercase tracking-tighter text-slate-500">Navigation</span>
+                    ${!isAuthenticated && html`<span class="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded">Locked</span>`}
                 `}
                 <button 
                     type="button"
@@ -188,7 +186,7 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
                                     <div class="flex items-center">
                                         <span class=${`text-lg ${allLocked ? 'grayscale opacity-50' : ''}`}>${node.icon}</span>
                                         ${!isMini && html`
-                                            <span class="text-[10px] font-black uppercase tracking-widest ml-3">${node.label}</span>
+                                            <span class="text-sm font-black uppercase tracking-widest ml-3">${node.label}</span>
                                             ${allLocked && html`<span class="ml-2 text-[8px]">🔒</span>`}
                                         `}
                                     </div>
@@ -209,10 +207,10 @@ export const Sidebar = ({ currentView, setView, isCollapsed, setCollapsed, isMob
                                                         'text-slate-400 hover:bg-slate-800 hover:text-white'
                                                     }`}
                                                 >
-                                                    ${isLocked && html`<span class="text-[8px] mr-2">🔒</span>`}
-                                                    <span class="text-sm">${item.icon}</span>
-                                                    <span class="truncate text-xs font-medium ml-2">${item.label}</span>
-                                                    ${item.adminOnly && html`<span class="ml-auto text-[8px] bg-red-500/30 text-red-400 px-1 rounded">Admin</span>`}
+                                                    ${isLocked && html`<span class="text-xs mr-2">🔒</span>`}
+                                                    <span class="text-lg">${item.icon}</span>
+                                                    <span class="truncate text-base font-medium ml-2">${item.label}</span>
+                                                    ${item.adminOnly && html`<span class="ml-auto text-xs bg-red-500/30 text-red-400 px-1 rounded">Admin</span>`}
                                                 </button>
                                             `;
                                         })}

@@ -26,6 +26,9 @@ import { ParentsDashboard } from './components/ParentsDashboard.js';
 import { SchoolCalendar } from './components/SchoolCalendar.js';
 import { StudentDetail } from './components/StudentDetail.js';
 import { PrintButtons } from './components/PrintButtons.js';
+import { SchoolAnalysis } from './components/SchoolAnalysis.js';
+import { StrategicReports } from './components/StrategicReports.js';
+import { Presentation } from './components/Presentation.js';
 import { Storage } from './lib/storage.js';
 import { googleSheetSync } from './lib/googleSheetSync.js';
 
@@ -45,9 +48,25 @@ const App = () => {
         console.log('[App] Loading data from localStorage - Students:', currentData.students?.length || 0, 'Assessments:', currentData.assessments?.length || 0);
         // Always load data, even if students array is empty
         setData(currentData);
+        window.dispatchEvent(new CustomEvent('edutrack:settings-updated', { detail: currentData.settings }));
         
         // Expose sync to window for components
         window.googleSync = googleSheetSync;
+
+        // Auto-sync teachers on refresh if Google Sheet is configured
+        if (currentData.settings?.googleScriptUrl) {
+            console.log('🔄 Session Sync: Auto-refreshing teacher records from Google Sheet...');
+            googleSheetSync.setSettings(currentData.settings);
+            googleSheetSync.fetchAll().then(result => {
+                if (result.success && result.teachers) {
+                    console.log('✅ Teacher records synced successfully from Google Sheet:', result.teachers.length);
+                    // Use Storage helper to merge Google teachers into current local state
+                    const updatedData = Storage.replaceWithGoogleData(currentData, { teachers: result.teachers });
+                    Storage.save(updatedData);
+                    setData(updatedData);
+                }
+            }).catch(err => console.error('❌ Teacher session sync failed:', err));
+        }
     }, []);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -131,19 +150,34 @@ const App = () => {
                 googleSheetSync.setSettings(data.settings);
                 
                 try {
+                    // Fetch settings first
+                    const settingsResult = await googleSheetSync.fetchSettings();
+                    let mergedSettings = data.settings;
+                    
+                    if (settingsResult.success && settingsResult.settings) {
+                        console.log('Settings loaded from Google:', settingsResult.settings.schoolName);
+                        mergedSettings = {
+                            ...data.settings,
+                            ...settingsResult.settings,
+                            googleScriptUrl: data.settings?.googleScriptUrl // Keep the URL
+                        };
+                    }
+                    
+                    // Then fetch all other data
                     const result = await googleSheetSync.fetchAll();
                     
                     if (result.success) {
                         console.log('Google data loaded:', result.students?.length, 'students');
                         
-                        // Replace local data with Google data
+                        // Replace local data with Google data, including merged settings
                         const merged = Storage.replaceWithGoogleData(data, {
                             students: result.students || [],
                             assessments: result.assessments || [],
                             attendance: result.attendance || [],
                             payments: result.payments || [],
                             teachers: result.teachers || [],
-                            staff: result.staff || []
+                            staff: result.staff || [],
+                            settings: mergedSettings
                         });
                         
                         setData(merged);
@@ -177,12 +211,13 @@ const App = () => {
     const [googleSyncStatus, setGoogleSyncStatus] = useState('');
     const [showForcePushModal, setShowForcePushModal] = useState(false);
     const [forcePushSelection, setForcePushSelection] = useState({
-        students: true,
-        assessments: true,
-        payments: true,
-        teachers: true,
-        staff: true,
-        attendance: true
+        students: false,
+        assessments: false,
+        payments: false,
+        teachers: false,
+        staff: false,
+        attendance: false,
+        settings: false
     });
     const [deviceId, setDeviceId] = useState('');
 
@@ -260,6 +295,7 @@ const App = () => {
         }
         // Only save after initial mount when data actually changes
         Storage.save(data);
+        window.dispatchEvent(new CustomEvent('edutrack:settings-updated', { detail: data.settings }));
     }, [data]);
 
     // Track data changes for debugging
@@ -380,36 +416,44 @@ const App = () => {
     const SYNC_COOLDOWN = 30000; // 30 seconds minimum between syncs
 
     // Force push selected local data to Google based on user selection
-    const forcePushToGoogle = useCallback(async () => {
+    const forcePushToGoogle = useCallback(async (selection) => {
         console.log('[ForcePush] Starting - URL:', data?.settings?.googleScriptUrl);
-        
+
         if (!data?.settings?.googleScriptUrl) {
             alert("Google Sheet not configured");
             console.error('[ForcePush] No URL found in settings:', data?.settings);
             return;
         }
-        
+
         // Store URL to verify it doesn't get lost
         const originalUrl = data.settings.googleScriptUrl;
         console.log('[ForcePush] Original URL stored:', originalUrl);
-        
-        // Close modal and start pushing
+
+        // Use the selection passed from the modal button
+        const sel = selection || forcePushSelection;
+        console.log('[ForcePush] Selection state:', JSON.stringify(sel));
+        console.log('[ForcePush] sel.settings:', sel.settings);
+
+        // Close modal
         setShowForcePushModal(false);
-        
-        const sel = forcePushSelection;
+
         const studentCount = sel.students ? (data.students?.length || 0) : 0;
         const assessmentCount = sel.assessments ? (data.assessments?.length || 0) : 0;
         const paymentCount = sel.payments ? (data.payments?.length || 0) : 0;
         const teacherCount = sel.teachers ? (data.teachers?.length || 0) : 0;
         const staffCount = sel.staff ? (data.staff?.length || 0) : 0;
-        
+        const settingsCount = sel.settings ? 'All' : 0;
+
         let selectedItems = [];
         if (sel.students) selectedItems.push(`${studentCount} Students`);
         if (sel.assessments) selectedItems.push(`${assessmentCount} Assessments`);
         if (sel.payments) selectedItems.push(`${paymentCount} Payments`);
         if (sel.teachers) selectedItems.push(`${teacherCount} Teachers`);
         if (sel.staff) selectedItems.push(`${staffCount} Staff`);
-        
+        if (sel.settings) selectedItems.push(`Settings (fee structures, etc.)`);
+
+        console.log('[ForcePush] Selected items:', selectedItems);
+
         if (selectedItems.length === 0) {
             alert("Please select at least one data type to push.");
             return;
@@ -508,7 +552,7 @@ const App = () => {
             if (sel.staff) {
                 setGoogleSyncStatus(`📤 Pushing ${staffCount} staff...`);
                 console.log('=== FORCE PUSHING STAFF ===');
-                
+
                 for (const staff of (data.staff || [])) {
                     console.log('➕ Staff:', staff.name, staff.id);
                     const result = await googleSheetSync.pushStaff(staff);
@@ -519,7 +563,22 @@ const App = () => {
                     }
                 }
             }
-            
+
+            // ========== FORCE PUSH SETTINGS ==========
+            if (sel.settings) {
+                setGoogleSyncStatus(`📤 Pushing settings (fee structures, etc.)...`);
+                console.log('=== FORCE PUSHING SETTINGS ===');
+
+                const result = await googleSheetSync.pushSettings(data.settings, 'admin');
+                if (result.success) {
+                    totalAdded++;
+                    console.log('✅ Settings pushed successfully');
+                } else {
+                    totalFailed++;
+                    console.warn('❌ Failed to push settings:', result.error);
+                }
+            }
+
             console.log('=== FORCE PUSH COMPLETE ===');
             console.log('Total Added:', totalAdded, 'Total Failed:', totalFailed);
             
@@ -690,13 +749,25 @@ const App = () => {
                     if (result.staff?.length > 0) {
                         merged = Storage.mergeData(merged, { staff: result.staff }, 'staff');
                     }
-                    
+
+                    // Merge settings (Google settings OVERRIDE local settings for fee structures, etc.)
+                    if (result.settings && Object.keys(result.settings).length > 0) {
+                        console.log('🔄 Overriding local settings with Google settings:', Object.keys(result.settings));
+                        // Google settings override local settings
+                        merged.settings = {
+                            ...result.settings,
+                            // Preserve googleScriptUrl from local if Google doesn't have it
+                            googleScriptUrl: result.settings.googleScriptUrl || merged.settings.googleScriptUrl
+                        };
+                    }
+
                     console.log('✅ After merge - preserved local data:', {
                         students: merged?.students?.length,
                         payments: merged?.payments?.length,
-                        assessments: merged?.assessments?.length
+                        assessments: merged?.assessments?.length,
+                        settings: Object.keys(merged?.settings || {}).length
                     });
-                    
+
                     setData(merged);
                     Storage.save(merged);
                     setGoogleSyncStatus(`✓ Synced! ${merged.students?.length || 0} students, ${merged.payments?.length || 0} payments (local + Google)`);
@@ -766,10 +837,21 @@ const App = () => {
                 )
             );
 
-            pulledData.settings = {
-                ...pulledData.settings,
-                googleScriptUrl: data.settings.googleScriptUrl
-            };
+            // Override local settings with Google settings (for fee structures, etc.)
+            if (result.settings && Object.keys(result.settings).length > 0) {
+                console.log('🔄 Overriding local settings with Google settings on pull:', Object.keys(result.settings));
+                pulledData.settings = {
+                    ...result.settings,
+                    // Preserve googleScriptUrl from local if Google doesn't have it
+                    googleScriptUrl: result.settings.googleScriptUrl || data.settings.googleScriptUrl
+                };
+            } else {
+                // Fallback to preserving local settings if Google has none
+                pulledData.settings = {
+                    ...pulledData.settings,
+                    googleScriptUrl: data.settings.googleScriptUrl
+                };
+            }
 
             console.log('Google pull complete:', {
                 students: pulledData.students?.length,
@@ -901,7 +983,7 @@ const App = () => {
         e.preventDefault();
         const normalizedUsername = loginUsername.trim().toLowerCase();
 
-        if (normalizedUsername === 'admin' && loginPassword === 'admin002') {
+        if (normalizedUsername === 'skyview' && loginPassword === 'skyviewschool') {
             setIsAdmin(true);
             localStorage.setItem('et_is_admin', 'true');
             localStorage.setItem('et_login_username', normalizedUsername);
@@ -1045,6 +1127,7 @@ const App = () => {
     const renderView = () => {
         switch (view) {
             case 'dashboard': return html`<${Dashboard} data=${data} setData=${setData} googleSyncStatus=${googleSyncStatus} isAdmin=${isAdmin} teacherSession=${teacherSession} />`;
+            case 'strategic-reports': return html`<${StrategicReports} data=${data} setData=${setData} isAdmin=${isAdmin} />`;
             case 'batch-reports': {
                 const [batchTerm, setBatchTerm] = useState('T1');
                 const [batchGrade, setBatchGrade] = useState(selectedStudent?.grade || 'GRADE 1');
@@ -1153,13 +1236,15 @@ const App = () => {
             case 'student-detail': return html`<${StudentDetail} student=${selectedStudent} data=${data} setData=${setData} onBack=${() => setView('students')} isAdmin=${isAdmin} teacherSession=${teacherSession} />`;
             case 'parents-dashboard': return html`<${ParentsDashboard} data=${data} parentSession=${parentSession} setData=${setData} />`;
             case 'school-calendar': return html`<${SchoolCalendar} data=${data} isAdmin=${isAdmin} />`;
+            case 'school-analysis': return html`<${SchoolAnalysis} data=${data} setData=${setData} isAdmin=${isAdmin} />`;
+            case 'strategic-presentation': return html`<${Presentation} data=${data} />`;
             default: return html`<${Dashboard} data=${data} setData=${setData} googleSyncStatus=${googleSyncStatus} isAdmin=${isAdmin} teacherSession=${teacherSession} parentSession=${parentSession} />`;
         }
     };
 
     return html`
         <div class=${`flex flex-col h-screen w-full overflow-hidden ${data.settings.theme === 'dark' ? 'dark text-white' : ''}`}>
-            <!-- Dynamic Styles Injection -->
+            
             <style>
                 :root {
                     --primary: ${data.settings.primaryColor || '#2563eb'};
@@ -1255,7 +1340,7 @@ const App = () => {
                 }
             </style>
 
-            <!-- Navbar -->
+            
             <header class="h-16 bg-white border-b border-slate-100 flex items-center justify-between px-4 md:px-8 z-40 no-print">
                 <div class="flex items-center gap-3">
                     <button 
@@ -1366,7 +1451,7 @@ const App = () => {
                     onOpenParentAuth=${() => setShowParentAuth(true)}
                 />
                 <main class="flex-1 overflow-y-auto no-scrollbar pb-20 md:pb-0">
-                    <div class="max-w-6xl mx-auto p-4 md:p-8">
+                    <div class="w-full mx-auto p-4 md:p-8">
                         ${!isAuthenticated ? html`
                             <div class="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-4">
                                 <div class="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center text-5xl">
@@ -1406,7 +1491,7 @@ const App = () => {
                 </main>
             </div>
 
-            <!-- Login Modal -->
+            
             ${showLoginModal && html`
                 <div class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
                     <div class="bg-white w-full max-w-sm rounded-3xl p-8 shadow-2xl animate-in zoom-in-95 duration-200">
@@ -1445,7 +1530,7 @@ const App = () => {
                 </div>
             `}
 
-            <!-- Teacher Authentication Modal -->
+            
             ${showTeacherAuth && html`
                 <${TeacherAuth} 
                     settings=${data.settings}
@@ -1456,7 +1541,7 @@ const App = () => {
                 />
             `}
 
-            <!-- Parent Authentication Modal -->
+            
             ${showParentAuth && html`
                 <${ParentAuth} 
                     onLogin=${handleParentLogin}
@@ -1464,7 +1549,7 @@ const App = () => {
                 />
             `}
 
-            <!-- Force Push Modal -->
+            
             ${showForcePushModal && html`
                 <div class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
                     <div class="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl animate-in zoom-in-95 duration-200">
@@ -1529,8 +1614,8 @@ const App = () => {
                             </label>
                             
                             <label class="flex items-center gap-3 p-3 bg-slate-50 rounded-xl cursor-pointer hover:bg-red-50 transition-colors">
-                                <input 
-                                    type="checkbox" 
+                                <input
+                                    type="checkbox"
                                     checked=${forcePushSelection.staff}
                                     onChange=${e => setForcePushSelection({...forcePushSelection, staff: e.target.checked})}
                                     class="w-5 h-5 text-red-600 rounded focus:ring-red-500"
@@ -1538,6 +1623,22 @@ const App = () => {
                                 <div class="flex-1">
                                     <span class="font-bold text-slate-700">👷 Staff</span>
                                     <span class="text-xs text-slate-400 ml-2">(${data.staff?.length || 0} records)</span>
+                                </div>
+                            </label>
+
+                            <label class="flex items-center gap-3 p-3 bg-orange-50 rounded-xl cursor-pointer hover:bg-orange-100 transition-colors border border-orange-200">
+                                <input
+                                    type="checkbox"
+                                    checked=${forcePushSelection.settings}
+                                    onChange=${e => {
+                                        console.log('[ForcePush Modal] Settings checkbox changed:', e.target.checked);
+                                        setForcePushSelection({...forcePushSelection, settings: e.target.checked});
+                                    }}
+                                    class="w-5 h-5 text-orange-600 rounded focus:ring-orange-500"
+                                />
+                                <div class="flex-1">
+                                    <span class="font-bold text-slate-700">⚙️ Settings</span>
+                                    <span class="text-xs text-slate-400 ml-2">(fee structures, school info, etc.)</span>
                                 </div>
                             </label>
                         </div>
@@ -1549,8 +1650,8 @@ const App = () => {
                             >
                                 Cancel
                             </button>
-                            <button 
-                                onClick=${forcePushToGoogle}
+                            <button
+                                onClick=${() => forcePushToGoogle(forcePushSelection)}
                                 class="flex-1 py-3 rounded-xl font-bold text-white bg-red-600 hover:bg-red-700 transition-colors"
                             >
                                 🚀 Push Now
